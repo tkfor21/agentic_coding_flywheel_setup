@@ -818,6 +818,31 @@ _stack_run_verified_installer_with_env() {
         return 1
     fi
 
+    # mac-flywheel local: apply the installer's pins (security.sh ACFS_INSTALLER_PIN_ARGS before the call site's
+    # arguments, ACFS_INSTALLER_PIN_ENV after its environment), as install.sh's acfs_run_verified_upstream_script_as_target
+    # does. Without them MCP Agent Mail's installer (install.sh hands it to install_mcp_agent_mail here) resolved
+    # releases/latest and installed v0.3.41 instead of the pinned v0.3.40 (e2e 20261201-145640). A call site that sets
+    # a pinned argument or variable itself is refused, never run with two values.
+    if ! declare -F acfs_installer_args_with_pins >/dev/null 2>&1 || ! declare -F acfs_installer_pin_env >/dev/null 2>&1; then
+        log_warn "Refusing the $tool installer: security.sh has no installer pin helpers"
+        return 1
+    fi
+    if ! acfs_installer_args_with_pins "$tool" "$@" >/dev/null; then
+        log_warn "Refusing the $tool installer: its call site sets a pinned argument"
+        return 1
+    fi
+    local -a pinned_args=()
+    local pinned_arg=""
+    while IFS= read -r -d '' pinned_arg; do
+        pinned_args+=("$pinned_arg")
+    done < <(acfs_installer_args_with_pins "$tool" "$@")
+    set -- "${pinned_args[@]}"
+    local pinned_env=""
+    pinned_env="$(acfs_installer_pin_env "$tool")"
+    if [[ -n "$pinned_env" ]]; then
+        bash_env_assignment+="${bash_env_assignment:+$'\n'}$pinned_env"
+    fi
+
     local url="${KNOWN_INSTALLERS[$tool]:-}"
     local expected_sha256
     expected_sha256="$(get_checksum "$tool")"
@@ -831,6 +856,7 @@ _stack_run_verified_installer_with_env() {
         return 1
     fi
     local env_assignment_rendered=""
+    local env_names_seen=":"
     if [[ -n "$bash_env_assignment" ]]; then
         local env_assignment=""
         while IFS= read -r env_assignment || [[ -n "$env_assignment" ]]; do
@@ -841,6 +867,11 @@ _stack_run_verified_installer_with_env() {
             fi
             local env_name="${BASH_REMATCH[1]}"
             local env_value="${BASH_REMATCH[2]}"
+            if [[ "$env_names_seen" == *":$env_name:"* ]]; then
+                log_warn "Refusing the $tool installer: $env_name is set twice (call site and pin)"
+                return 1
+            fi
+            env_names_seen+="$env_name:"
             local env_value_q=""
             printf -v env_value_q '%q' "$env_value"
             env_assignment_rendered+="${env_name}=${env_value_q} "

@@ -13241,6 +13241,10 @@ EOF_DCG_CONFIG_TRUSTED_HELPERS
     get_checksum() { printf '%s\n' "abc123"; }
     log_warn() { printf '%s\n' "$*" >&2; }
     _stack_run_as_user() { printf '%s\n' "$1"; }
+    # mac-flywheel local: the runner now applies security.sh's installer pins and refuses to run without its pin
+    # helpers. test_tool has no pins: pass the call site's arguments through, add no environment.
+    acfs_installer_args_with_pins() { shift; [[ $# -eq 0 ]] || printf '%s\0' "$@"; }
+    acfs_installer_pin_env() { return 0; }
     STACK_SCRIPT_DIR="/tmp/acfs stack's dir"
 
     run _stack_run_verified_installer_with_env "test_tool" "TEST_ENV=ok;touch /tmp/acfs-pwned" "--flag"
