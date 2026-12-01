@@ -14,7 +14,10 @@ setup() {
     MANIFEST="$PROJECT_ROOT/acfs.manifest.yaml"
 
     eval "$(sed -n '/^configure_acfs_nightly_timer() {$/,/^}$/p' "$INSTALL_SH")"
+    eval "$(sed -n '/^acfs_capture_nightly_timer_state() {$/,/^}$/p' "$INSTALL_SH")"
     [[ "$(type -t configure_acfs_nightly_timer)" == "function" ]]
+    [[ "$(type -t acfs_capture_nightly_timer_state)" == "function" ]]
+    ACFS_NIGHTLY_TIMER_PRIOR_STATE=""
 
     TEST_HOME="$(mktemp -d)"
     export HOME="$TEST_HOME"
@@ -127,9 +130,49 @@ nightly_module() {
     [[ "$check" != *"is-enabled"* ]]
 }
 
-@test "acfs.nightly: the module enables the timer but leaves starting it to finalize (#116)" {
+@test "acfs.nightly: the module installs the unit files and never turns the timer on (#116)" {
     local module=""
     module="$(nightly_module)"
-    [[ "$module" == *"systemctl --user enable acfs-nightly-update.timer"* ]]
-    [[ "$module" != *"--now"* ]]
+    [[ "$module" == *"systemctl --user daemon-reload"* ]]
+    [[ "$module" != *"systemctl --user enable"* ]]
+    [[ "$module" != *"is-enabled"* ]]
+}
+
+# What acfs.nightly's install steps do to the unit directory: copy both units (through a mask's /dev/null link).
+module_copies_units() {
+    mkdir -p "$UNIT_DIR"
+    cat "$ACFS_HOME/scripts/templates/acfs-nightly-update.timer" > "$TIMER_UNIT"
+    cat "$ACFS_HOME/scripts/templates/acfs-nightly-update.service" > "$SERVICE_UNIT"
+}
+
+@test "resume, real order: a timer turned off before finalize stays off after the module copies its units (#116)" {
+    mkdir -p "$UNIT_DIR"
+    printf 'old-timer\n' > "$TIMER_UNIT"
+
+    acfs_capture_nightly_timer_state
+    [ "$ACFS_NIGHTLY_TIMER_PRIOR_STATE" = "disabled" ]
+    module_copies_units
+    configure_acfs_nightly_timer
+
+    run grep -c '^--user enable' "$SYSTEMCTL_LOG"
+    [ "$output" = "0" ]
+    [[ "$DETAILS" == *"left off"* ]]
+}
+
+@test "fresh install, real order: no timer before finalize, so it is turned on after the module copies its units" {
+    acfs_capture_nightly_timer_state
+    [ "$ACFS_NIGHTLY_TIMER_PRIOR_STATE" = "not-found" ]
+    module_copies_units
+    configure_acfs_nightly_timer
+
+    grep -qx -- '--user enable --now acfs-nightly-update.timer' "$SYSTEMCTL_LOG"
+}
+
+@test "finalize records the timer's state before the generated acfs phase runs the modules (#116)" {
+    local body="" capture_line="" phase_line=""
+    body="$(sed -n '/^finalize() {$/,/^}$/p' "$INSTALL_SH")"
+    capture_line="$(grep -n 'acfs_capture_nightly_timer_state' <<< "$body" | head -1 | cut -d: -f1)"
+    phase_line="$(grep -n 'acfs_run_generated_category_phase "acfs"' <<< "$body" | head -1 | cut -d: -f1)"
+    [[ -n "$capture_line" && -n "$phase_line" ]]
+    [ "$capture_line" -lt "$phase_line" ]
 }

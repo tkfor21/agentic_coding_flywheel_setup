@@ -4235,8 +4235,8 @@ modules:
     dependencies:
       - acfs.update
     # mac-flywheel local (mac-flywheel#116): installed means the timer unit exists (a file, or the /dev/null link of a
-    # mask). is-enabled read a timer the user turned off as "not installed", so every resume re-ran this module and
-    # turned it back on.
+    # mask). Asking systemd whether it was enabled read a timer the user turned off as "not installed". finalize still
+    # runs this module on every resume, so the module itself must never turn the timer on (see its last step).
     installed_check:
       run_as: target_user
       command: "test -e ~/.config/systemd/user/acfs-nightly-update.timer || test -L ~/.config/systemd/user/acfs-nightly-update.timer"
@@ -4286,13 +4286,13 @@ modules:
           curl "${CURL_ARGS[@]}" "${ACFS_RAW}/scripts/templates/acfs-nightly-update.service" -o ~/.config/systemd/user/acfs-nightly-update.service
         fi
       - |
-        # Reload systemd and enable the timer. mac-flywheel local (mac-flywheel#116): enable only, don't start. This runs before
-        # finalize deploys the new update code, and a started Persistent=true timer can fire a catch-up run of the old
-        # code at once. finalize (configure_acfs_nightly_timer) starts it after the deploy.
+        # Reload systemd. mac-flywheel local (mac-flywheel#116): this module only installs the unit files; it never
+        # turns the timer on. finalize runs it on every resume, before deploying the new update code, and it turned a
+        # timer the user had turned off back on (a Persistent=true catch-up then ran the old code). finalize
+        # (configure_acfs_nightly_timer) turns it on after the deploy, unless it was off before finalize started.
         systemctl --user daemon-reload
-        systemctl --user enable acfs-nightly-update.timer
     verify:
-      - systemctl --user is-enabled acfs-nightly-update.timer
+      - test -e ~/.config/systemd/user/acfs-nightly-update.timer || test -L ~/.config/systemd/user/acfs-nightly-update.timer
     notes:
       - "Runs acfs-update --yes --quiet --no-self-update daily at 4am with pre-flight health checks"
       - "Set ACFS_NIGHTLY_SELF_UPDATE=true in a user-unit override to opt into ACFS self-updates"

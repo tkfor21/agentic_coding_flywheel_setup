@@ -6891,12 +6891,31 @@ acfs_link_global_bin_command() {
     _acfs_run_root_bin_command "$ln_bin" -sf "$source_path" "$dest_path"
 }
 
+# mac-flywheel local (mac-flywheel#116): the nightly timer's state as finalize found it, before any phase-10 module
+# touched the unit files: enabled, disabled, masked, not-found (never installed), or unavailable (no user systemd).
+# configure_acfs_nightly_timer decides from it.
+ACFS_NIGHTLY_TIMER_PRIOR_STATE=""
+acfs_capture_nightly_timer_state() {
+    local state=""
+    state="$(run_as_target bash -c '
+if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo unavailable
+    exit 0
+fi
+state="$(systemctl --user is-enabled acfs-nightly-update.timer 2>/dev/null || true)"
+echo "${state:-not-found}"
+' 2>/dev/null)" || state=""
+    ACFS_NIGHTLY_TIMER_PRIOR_STATE="${state:-unavailable}"
+    log_detail "ACFS nightly update timer before finalize: $ACFS_NIGHTLY_TIMER_PRIOR_STATE"
+}
+
 configure_acfs_nightly_timer() {
     local output=""
     local status=0
 
     output="$(run_as_target bash -c '
 set -euo pipefail
+prior_state="${1:-}"
 
 acfs_home="${ACFS_HOME:-$HOME/.acfs}"
 service_src="$acfs_home/scripts/templates/acfs-nightly-update.service"
@@ -6920,10 +6939,14 @@ for required_path in "$service_src" "$timer_src" "$wrapper"; do
     fi
 done
 
-# mac-flywheel local (mac-flywheel#116): a timer the user turned off stays off. Read its state before touching the
-# unit files: "disabled" means installed and turned off, "masked" means its unit is a /dev/null link (never copy over
-# it). Enabling a turned-off Persistent=true timer fires a catch-up run at once.
-timer_state="$(systemctl --user is-enabled acfs-nightly-update.timer 2>/dev/null || true)"
+# mac-flywheel local (mac-flywheel#116): a timer the user turned off stays off. Decide from its state as finalize
+# found it (acfs_capture_nightly_timer_state), before acfs.nightly copied the unit files; read it now only if that
+# was not captured. "disabled" means installed and turned off, "masked" means its unit is a /dev/null link (never
+# copy over it). Enabling a turned-off Persistent=true timer fires a catch-up run at once.
+timer_state="$prior_state"
+if [[ -z "$timer_state" || "$timer_state" == "unavailable" ]]; then
+    timer_state="$(systemctl --user is-enabled acfs-nightly-update.timer 2>/dev/null || true)"
+fi
 case "$timer_state" in
     masked|masked-runtime)
         printf "%s\n" "ACFS_NIGHTLY_LEFT_OFF: masked"
@@ -6942,7 +6965,7 @@ if [[ "$timer_state" == "disabled" ]]; then
 fi
 systemctl --user enable --now acfs-nightly-update.timer
 systemctl --user is-enabled acfs-nightly-update.timer >/dev/null
-' 2>&1)" || status=$?
+' _ "${ACFS_NIGHTLY_TIMER_PRIOR_STATE:-}" 2>&1)" || status=$?
 
     if [[ "$status" -ne 0 ]]; then
         log_error "Failed to enable ACFS nightly update timer"
@@ -11497,6 +11520,11 @@ acfs_merge_existing_json_config_as_target() {
 finalize() {
     set_phase "finalize" "Final Wiring"
     log_step "9/9" "Finalizing installation..."
+
+    # mac-flywheel local (mac-flywheel#116): read the nightly timer's state before the phase-10 modules run. The
+    # generated acfs phase runs every module on every resume (no installed_check), and acfs.nightly copies the unit
+    # files, so afterwards a timer the user turned off and one never installed look the same ("disabled").
+    acfs_capture_nightly_timer_state
 
     if acfs_use_generated_category "acfs"; then
         log_detail "Using generated installers for acfs (phase 10)"

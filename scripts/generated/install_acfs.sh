@@ -1200,11 +1200,11 @@ INSTALL_ACFS_NIGHTLY
         log_info "dry-run: install: systemctl --user daemon-reload (target_user)"
     else
         if ! run_as_target_shell <<'INSTALL_ACFS_NIGHTLY'
-# Reload systemd and enable the timer. mac-flywheel local (mac-flywheel#116): enable only, don't start. This runs before
-# finalize deploys the new update code, and a started Persistent=true timer can fire a catch-up run of the old
-# code at once. finalize (configure_acfs_nightly_timer) starts it after the deploy.
+# Reload systemd. mac-flywheel local (mac-flywheel#116): this module only installs the unit files; it never
+# turns the timer on. finalize runs it on every resume, before deploying the new update code, and it turned a
+# timer the user had turned off back on (a Persistent=true catch-up then ran the old code). finalize
+# (configure_acfs_nightly_timer) turns it on after the deploy, unless it was off before finalize started.
 systemctl --user daemon-reload
-systemctl --user enable acfs-nightly-update.timer
 INSTALL_ACFS_NIGHTLY
         then
             log_warn "acfs.nightly: install command failed: systemctl --user daemon-reload"
@@ -1227,13 +1227,13 @@ INSTALL_ACFS_NIGHTLY
 
     # Verify
     if [[ "${DRY_RUN:-false}" = "true" ]]; then
-        log_info "dry-run: verify: systemctl --user is-enabled acfs-nightly-update.timer (target_user)"
+        log_info "dry-run: verify: test -e ~/.config/systemd/user/acfs-nightly-update.timer || test -L ~/.config/systemd/user/acfs-nightly-update.timer (target_user)"
     else
         if ! run_as_target_shell <<'INSTALL_ACFS_NIGHTLY'
-systemctl --user is-enabled acfs-nightly-update.timer
+test -e ~/.config/systemd/user/acfs-nightly-update.timer || test -L ~/.config/systemd/user/acfs-nightly-update.timer
 INSTALL_ACFS_NIGHTLY
         then
-            log_warn "acfs.nightly: verify failed: systemctl --user is-enabled acfs-nightly-update.timer"
+            log_warn "acfs.nightly: verify failed: test -e ~/.config/systemd/user/acfs-nightly-update.timer || test -L ~/.config/systemd/user/acfs-nightly-update.timer"
             # Optional-module failures are warnings on a default install, but a
             # module the user explicitly named with --only had exactly one job:
             # propagate the failure instead of reporting phase success (#373).
@@ -1243,7 +1243,7 @@ INSTALL_ACFS_NIGHTLY
               return 1
             fi
             if type -t record_skipped_tool >/dev/null 2>&1; then
-              record_skipped_tool "acfs.nightly" "verify failed: systemctl --user is-enabled acfs-nightly-update.timer"
+              record_skipped_tool "acfs.nightly" "verify failed: test -e ~/.config/systemd/user/acfs-nightly-update.timer || test -L ~/.config/systemd/user/acfs-nightly-update.timer"
             elif type -t state_tool_skip >/dev/null 2>&1; then
               state_tool_skip "acfs.nightly"
             fi

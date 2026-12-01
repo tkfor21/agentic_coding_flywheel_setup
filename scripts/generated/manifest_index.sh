@@ -6,7 +6,7 @@
 # ============================================================
 # Data-only manifest index. Safe to source.
 
-ACFS_MANIFEST_SHA256="7d3db8a9647c4c7dd9c40273ac86ea29cad308ce55153fc5d06fe0ae132c7184"
+ACFS_MANIFEST_SHA256="61c95debaeedc70349bb7d31975f6e147b7a678eb297a79859d3c63d97c4b674"
 
 ACFS_MODULES_IN_ORDER=(
   "base.system"
@@ -1688,7 +1688,7 @@ claude_settings_has_command_hook "$settings" "$pcr_command_pattern" ||
 acfs_has_active_agents_alias ~/.zshrc.local || acfs_has_active_agents_alias ~/.zshrc'
   ['acfs.onboard.0']='onboard --help || command -v onboard'
   ['acfs.update.0']='acfs-update --help || command -v acfs-update'
-  ['acfs.nightly.0']='systemctl --user is-enabled acfs-nightly-update.timer'
+  ['acfs.nightly.0']='test -e ~/.config/systemd/user/acfs-nightly-update.timer || test -L ~/.config/systemd/user/acfs-nightly-update.timer'
   ['acfs.doctor.0']='acfs doctor --help || command -v acfs'
 )
 
