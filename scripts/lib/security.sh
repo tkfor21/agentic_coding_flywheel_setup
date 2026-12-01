@@ -1013,6 +1013,20 @@ declare -gA ACFS_CARGO_CRATE_PINNED_VERSIONS=(
     [tealdeer]="1.9.1"
 )
 
+# mac-flywheel local (mac-flywheel#117): the ONE commit of each shell add-on ACFS installs with git. The install
+# clones it there (install.sh acfs_clone_shell_addon_at_pin, and the manifest's shell.omz steps), and `acfs update`
+# moves a checkout back to it (update.sh update_hold_shell_git_at_pin) instead of running Oh My Zsh's upgrade.sh or
+# `git pull`, which followed each project's live default branch. Sources (2026-12-01): what acfs-local runs, after
+# the 2026-11-18 drift was undone. Each commit is on its project's default branch (GitHub compare). omz must equal
+# vendor/installers/ohmyzsh.sh OMZ_PINNED_SHA. ACFS never installs zsh-completions or zsh-history-substring-search,
+# so they have no pin and `acfs update` leaves them as they are.
+declare -gA ACFS_SHELL_GIT_PINS=(
+    [omz]="6010fb6260f359e71d99ba25f05f9215809b3ed2"
+    [p10k]="64df59615df306c7a8bb37d0a5a1ebc46337dfb1"
+    [zsh-autosuggestions]="85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5"
+    [zsh-syntax-highlighting]="e6683f20e5c38d3e5447f45845d04ddda75d0f23"
+)
+
 # mac-flywheel local: the ONE FrankenSearch (fsfs) release ACFS installs (step 5, 2026-11-16: acfs-local runs
 # "fsfs 1.12.3 (frankensearch 1.12.3)"; doctor doesn't report fsfs's version; also frankensearch's newest release,
 # 2026-10-05). ACFS resolves fsfs's version itself and passes --version/--artifact-url/--checksum to the installer:

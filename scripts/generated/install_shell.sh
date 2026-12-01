@@ -541,44 +541,62 @@ acfs_generated_install_shell_omz() {
         fi
     fi
     if [[ "${DRY_RUN:-false}" = "true" ]]; then
-        log_info "dry-run: install: if [[ ! -d ~/.oh-my-zsh/custom/themes/powerlevel10k ]]; then (target_user)"
+        log_info "dry-run: install: if [[ ! -d \"\$d\" ]]; then (target_user)"
     else
         if ! run_as_target_shell <<'INSTALL_SHELL_OMZ'
 # Install Powerlevel10k
-if [[ ! -d ~/.oh-my-zsh/custom/themes/powerlevel10k ]]; then
-  git clone --depth=1 https://github.com/romkatv/powerlevel10k.git ~/.oh-my-zsh/custom/themes/powerlevel10k
+d=~/.oh-my-zsh/custom/themes/powerlevel10k
+if [[ ! -d "$d" ]]; then
+  rm -rf "$d.acfs-partial"
+  git init -q "$d.acfs-partial"
+  git -C "$d.acfs-partial" remote add origin https://github.com/romkatv/powerlevel10k.git
+  git -C "$d.acfs-partial" fetch -q --no-tags --depth 1 origin 64df59615df306c7a8bb37d0a5a1ebc46337dfb1
+  git -C "$d.acfs-partial" -c advice.detachedHead=false checkout -q --detach 64df59615df306c7a8bb37d0a5a1ebc46337dfb1
+  mv "$d.acfs-partial" "$d"
 fi
 INSTALL_SHELL_OMZ
         then
-            log_error "shell.omz: install command failed: if [[ ! -d ~/.oh-my-zsh/custom/themes/powerlevel10k ]]; then"
+            log_error "shell.omz: install command failed: if [[ ! -d \"\$d\" ]]; then"
             return 1
         fi
     fi
     if [[ "${DRY_RUN:-false}" = "true" ]]; then
-        log_info "dry-run: install: if [[ ! -d ~/.oh-my-zsh/custom/plugins/zsh-autosuggestions ]]; then (target_user)"
+        log_info "dry-run: install: if [[ ! -d \"\$d\" ]]; then (target_user)"
     else
         if ! run_as_target_shell <<'INSTALL_SHELL_OMZ'
 # Install zsh-autosuggestions
-if [[ ! -d ~/.oh-my-zsh/custom/plugins/zsh-autosuggestions ]]; then
-  git clone https://github.com/zsh-users/zsh-autosuggestions ~/.oh-my-zsh/custom/plugins/zsh-autosuggestions
+d=~/.oh-my-zsh/custom/plugins/zsh-autosuggestions
+if [[ ! -d "$d" ]]; then
+  rm -rf "$d.acfs-partial"
+  git init -q "$d.acfs-partial"
+  git -C "$d.acfs-partial" remote add origin https://github.com/zsh-users/zsh-autosuggestions.git
+  git -C "$d.acfs-partial" fetch -q --no-tags --depth 1 origin 85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5
+  git -C "$d.acfs-partial" -c advice.detachedHead=false checkout -q --detach 85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5
+  mv "$d.acfs-partial" "$d"
 fi
 INSTALL_SHELL_OMZ
         then
-            log_error "shell.omz: install command failed: if [[ ! -d ~/.oh-my-zsh/custom/plugins/zsh-autosuggestions ]]; then"
+            log_error "shell.omz: install command failed: if [[ ! -d \"\$d\" ]]; then"
             return 1
         fi
     fi
     if [[ "${DRY_RUN:-false}" = "true" ]]; then
-        log_info "dry-run: install: if [[ ! -d ~/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting ]]; then (target_user)"
+        log_info "dry-run: install: if [[ ! -d \"\$d\" ]]; then (target_user)"
     else
         if ! run_as_target_shell <<'INSTALL_SHELL_OMZ'
 # Install zsh-syntax-highlighting
-if [[ ! -d ~/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting ]]; then
-  git clone https://github.com/zsh-users/zsh-syntax-highlighting.git ~/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting
+d=~/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting
+if [[ ! -d "$d" ]]; then
+  rm -rf "$d.acfs-partial"
+  git init -q "$d.acfs-partial"
+  git -C "$d.acfs-partial" remote add origin https://github.com/zsh-users/zsh-syntax-highlighting.git
+  git -C "$d.acfs-partial" fetch -q --no-tags --depth 1 origin e6683f20e5c38d3e5447f45845d04ddda75d0f23
+  git -C "$d.acfs-partial" -c advice.detachedHead=false checkout -q --detach e6683f20e5c38d3e5447f45845d04ddda75d0f23
+  mv "$d.acfs-partial" "$d"
 fi
 INSTALL_SHELL_OMZ
         then
-            log_error "shell.omz: install command failed: if [[ ! -d ~/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting ]]; then"
+            log_error "shell.omz: install command failed: if [[ ! -d \"\$d\" ]]; then"
             return 1
         fi
     fi

@@ -18581,3 +18581,148 @@ _asb_current_manifest() {
     run_cmd "Ordinary success" true
     [[ "$SUCCESS_COUNT" -eq 1 && "$SKIP_COUNT" -eq 1 && "$FAIL_COUNT" -eq 0 ]]
 }
+
+# mac-flywheel local (mac-flywheel#117): Oh My Zsh, Powerlevel10k and the two plugins ACFS installs are frozen at the
+# commits in security.sh ACFS_SHELL_GIT_PINS. `acfs update` moves each checkout to its frozen commit (detached) and
+# never pulls a live branch or runs Oh My Zsh's own upgrade.sh. A plugin with no frozen commit is left alone.
+mf_shell_git() {
+    git -c user.name=fixture -c user.email=fixture@example.invalid -c init.defaultBranch=main \
+        -c advice.detachedHead=false "$@"
+}
+
+# Builds $HOME/publisher with one commit and sets MF_V1. mf_shell_publish_v2 adds a second and sets MF_V2.
+mf_shell_publisher() {
+    MF_PUB="$HOME/publisher"
+    mf_shell_git init -q "$MF_PUB"
+    printf 'one\n' > "$MF_PUB/f.txt"
+    mf_shell_git -C "$MF_PUB" add f.txt
+    mf_shell_git -C "$MF_PUB" commit -qm one
+    MF_V1="$(git -C "$MF_PUB" rev-parse HEAD)"
+}
+
+mf_shell_publish_v2() {
+    printf 'two\n' > "$MF_PUB/f.txt"
+    mf_shell_git -C "$MF_PUB" commit -qam two
+    MF_V2="$(git -C "$MF_PUB" rev-parse HEAD)"
+}
+
+@test "update_pinned_shell_git_commit: refuses unpinned add-ons and anything but a full commit SHA" {
+    declare -gA ACFS_SHELL_GIT_PINS=(
+        [omz]="6010fb62"
+        [p10k]="64df59615df306c7a8bb37d0a5a1ebc46337dfb1"
+        [zsh-autosuggestions]="master"
+    )
+    local key
+    for key in omz zsh-autosuggestions zsh-completions; do
+        run update_pinned_shell_git_commit "$key"
+        assert_failure
+        assert_output --partial "Refusing $key commit"
+    done
+    run update_pinned_shell_git_commit p10k
+    assert_success
+    assert_output "64df59615df306c7a8bb37d0a5a1ebc46337dfb1"
+}
+
+@test "mac-flywheel: security.sh freezes the shell add-ons, and omz matches the vendored installer" {
+    run bash -c 'source "$1" >/dev/null 2>&1; for k in omz p10k zsh-autosuggestions zsh-syntax-highlighting; do printf "%s=%s\n" "$k" "${ACFS_SHELL_GIT_PINS[$k]:-}"; done; printf "count=%s\n" "${#ACFS_SHELL_GIT_PINS[@]}"' _ "$PROJECT_ROOT/scripts/lib/security.sh"
+    assert_success
+    assert_output "omz=6010fb6260f359e71d99ba25f05f9215809b3ed2
+p10k=64df59615df306c7a8bb37d0a5a1ebc46337dfb1
+zsh-autosuggestions=85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5
+zsh-syntax-highlighting=e6683f20e5c38d3e5447f45845d04ddda75d0f23
+count=4"
+    run sed -n 's/^OMZ_PINNED_SHA="\(.*\)"$/\1/p' "$PROJECT_ROOT/vendor/installers/ohmyzsh.sh"
+    assert_output "6010fb6260f359e71d99ba25f05f9215809b3ed2"
+}
+
+@test "update_omz: moves a drifted Oh My Zsh back to its frozen commit without running its upgrade script" {
+    mf_shell_publisher
+    mf_shell_publish_v2
+    mf_shell_git clone -q "$MF_PUB" "$HOME/.oh-my-zsh"
+    mkdir -p "$HOME/.oh-my-zsh/tools"
+    printf '#!/bin/sh\ntouch "%s/ran-upgrade"\n' "$HOME" > "$HOME/.oh-my-zsh/tools/upgrade.sh"
+    chmod +x "$HOME/.oh-my-zsh/tools/upgrade.sh"
+    declare -gA ACFS_SHELL_GIT_PINS=([omz]="$MF_V1")
+    unset ZSH ZSH_CUSTOM
+
+    run update_omz
+    assert_success
+    [ "$(git -C "$HOME/.oh-my-zsh" rev-parse HEAD)" = "$MF_V1" ]
+    [ ! -e "$HOME/ran-upgrade" ]
+    [[ "$output" == *"frozen commit"* ]]
+}
+
+@test "update_p10k: fetches its frozen commit when the checkout predates it" {
+    mf_shell_publisher
+    local p10k="$HOME/.oh-my-zsh/custom/themes/powerlevel10k"
+    mkdir -p "$(dirname "$p10k")"
+    mf_shell_git clone -q --no-local "$MF_PUB" "$p10k"
+    mf_shell_publish_v2
+    declare -gA ACFS_SHELL_GIT_PINS=([p10k]="$MF_V2")
+    unset ZSH ZSH_CUSTOM
+
+    run update_p10k
+    assert_success
+    [ "$(git -C "$p10k" rev-parse HEAD)" = "$MF_V2" ]
+}
+
+@test "update_p10k: already at its frozen commit is a no-op that touches nothing" {
+    mf_shell_publisher
+    local p10k="$HOME/.oh-my-zsh/custom/themes/powerlevel10k"
+    mkdir -p "$(dirname "$p10k")"
+    mf_shell_git clone -q "$MF_PUB" "$p10k"
+    mf_shell_publish_v2
+    declare -gA ACFS_SHELL_GIT_PINS=([p10k]="$MF_V1")
+    unset ZSH ZSH_CUSTOM
+
+    run update_p10k
+    assert_success
+    [ "$(git -C "$p10k" rev-parse HEAD)" = "$MF_V1" ]
+    [ "$(git -C "$p10k" rev-parse --abbrev-ref HEAD)" = "main" ]
+    run git -C "$p10k" cat-file -e "$MF_V2^{commit}"
+    assert_failure
+}
+
+@test "update_p10k: local edits are kept and the move is skipped, not forced" {
+    mf_shell_publisher
+    mf_shell_publish_v2
+    local p10k="$HOME/.oh-my-zsh/custom/themes/powerlevel10k"
+    mkdir -p "$(dirname "$p10k")"
+    mf_shell_git clone -q "$MF_PUB" "$p10k"
+    printf 'local edit\n' > "$p10k/f.txt"
+    declare -gA ACFS_SHELL_GIT_PINS=([p10k]="$MF_V1")
+    unset ZSH ZSH_CUSTOM
+
+    run update_p10k
+    [ "$(git -C "$p10k" rev-parse HEAD)" = "$MF_V2" ]
+    [ "$(cat "$p10k/f.txt")" = "local edit" ]
+    [[ "$output" == *"local changes"* ]]
+}
+
+@test "update_zsh_plugins: moves a pinned plugin and leaves one with no frozen commit alone" {
+    mf_shell_publisher
+    local plugins="$HOME/.oh-my-zsh/custom/plugins"
+    mkdir -p "$plugins"
+    mf_shell_git clone -q --no-local "$MF_PUB" "$plugins/zsh-autosuggestions"
+    mf_shell_git clone -q --no-local "$MF_PUB" "$plugins/zsh-completions"
+    mf_shell_publish_v2
+    declare -gA ACFS_SHELL_GIT_PINS=([zsh-autosuggestions]="$MF_V2")
+    unset ZSH ZSH_CUSTOM
+
+    run update_zsh_plugins
+    [ "$(git -C "$plugins/zsh-autosuggestions" rev-parse HEAD)" = "$MF_V2" ]
+    [ "$(git -C "$plugins/zsh-completions" rev-parse HEAD)" = "$MF_V1" ]
+    [[ "$output" == *"no frozen commit"* ]]
+}
+
+@test "update_omz: dry-run leaves a drifted checkout where it is" {
+    mf_shell_publisher
+    mf_shell_publish_v2
+    mf_shell_git clone -q "$MF_PUB" "$HOME/.oh-my-zsh"
+    declare -gA ACFS_SHELL_GIT_PINS=([omz]="$MF_V1")
+    unset ZSH ZSH_CUSTOM
+    DRY_RUN=true
+
+    run update_omz
+    [ "$(git -C "$HOME/.oh-my-zsh" rev-parse HEAD)" = "$MF_V2" ]
+}

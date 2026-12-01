@@ -1873,70 +1873,65 @@ update_binary_path() {
         self.assertIn("COUNTS=0,5,2", output)
         self.assertEqual(list(self.caller.iterdir()), [])
 
-    def test_shell_upgrade_uses_target_installation_not_callers_zsh(self):
-        omz = self.home / ".oh-my-zsh"
+    # mac-flywheel local (mac-flywheel#117): update_omz no longer runs Oh My Zsh's tools/upgrade.sh (live master). It moves
+    # the target's checkout to its frozen commit with git. These tests keep the original guards: the target account and
+    # installation are used, never the caller's ZSH; dry-run and a missing account transport move nothing.
+    def test_shell_pin_uses_target_installation_not_callers_zsh(self):
+        publisher, omz, _, _ = self.prepare_shell_git_repos(with_plugin=False)
+        pin = self.fixture_git("rev-parse", "HEAD", cwd=publisher)
         self.write_maintenance_tool("omz-upgrade", path=omz / "tools/upgrade.sh")
         foreign = self.caller / "foreign-shell"
         self.write_maintenance_tool("foreign-omz", path=foreign / "tools/upgrade.sh")
-        caller_markers = {name: f"fixture-{self.base.name}-{name}" for name in
-                          ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")}
-        self.run_update(cross=True, transport="runuser", command="update_omz",
-                        overrides={"ZSH": str(foreign), "ZSH_CUSTOM": str(foreign / "custom"),
-                                   "ZSH_CACHE_DIR": str(self.caller / "cache"), "ZDOTDIR": str(self.caller),
-                                   "GH_CONFIG_DIR": str(self.caller / "gh"), "GH_HOST": "caller-host.invalid",
-                                   **caller_markers})
-        self.assert_target_events(self.events())
-        self.assertEqual([e[0] for e in self.events()], ["omz-upgrade"])
-        event = self.maintenance_env()[0]
-        self.assertEqual(event["ZSH"], str(omz))
-        self.assertEqual(event["ZSH_CUSTOM"], str(omz / "custom"))
-        self.assertEqual(event["DISABLE_UPDATE_PROMPT"], "true")
-        self.assertEqual(event["ZDOTDIR"], "<unset>")
-        self.assertEqual(event["ZSH_CACHE_DIR"], "<unset>")
-        self.assertEqual(event["GH_CONFIG_DIR"], str(self.home / ".config/gh"))
-        for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST"):
-            self.assertEqual(event[name], "<unset>", (name, event))
+        output = self.run_update(cross=True, transport="runuser", command=self.shell_pins(pin) + "update_omz",
+                                 overrides={"ZSH": str(foreign), "ZSH_CUSTOM": str(foreign / "custom"),
+                                            "ZSH_CACHE_DIR": str(self.caller / "cache"), "ZDOTDIR": str(self.caller)})
+        self.assertIn("COUNTS=1,0,0", output)
+        self.assertEqual(self.fixture_git("rev-parse", "HEAD", cwd=omz), pin)
+        self.assertEqual(self.git_events(), [[str(self.account.pw_uid), str(self.home), str(omz)]])
+        self.assertEqual(self.events(), [])
+        self.assertFalse((omz / "maintenance-omz-upgrade").exists())
         self.assertFalse((foreign / "maintenance-foreign-omz").exists())
 
     def test_same_account_shell_preserves_relative_omz_and_custom_paths(self):
-        omz = self.work / "custom omz"
-        self.write_maintenance_tool("omz-upgrade", path=omz / "tools/upgrade.sh", executable=False)
-        self.run_update(command="update_omz", overrides={"ZSH": "custom omz", "ZSH_CUSTOM": "custom plugins"})
-        self.assert_target_events(self.events())
-        event = self.maintenance_env()[0]
-        self.assertEqual(event["ZSH"], str(omz))
-        self.assertEqual(event["ZSH_CUSTOM"], str(self.work / "custom plugins"))
-        self.assertTrue((omz / "maintenance-omz-upgrade").is_file())
+        publisher, omz, custom, repos = self.prepare_shell_git_repos(custom=True, with_plugin=False)
+        pin = self.fixture_git("rev-parse", "HEAD", cwd=publisher)
+        output = self.run_update(command=self.shell_pins(pin) + "update_omz; update_p10k",
+                                 overrides={"ZSH": "custom omz", "ZSH_CUSTOM": "custom plugins"})
+        self.assertIn("COUNTS=2,0,0", output)
+        self.assertEqual([e[2] for e in self.git_events()], [str(omz), str(custom / "themes/powerlevel10k")])
+        for path in repos:
+            self.assertEqual(self.fixture_git("rev-parse", "HEAD", cwd=path), pin)
 
     def test_same_account_shell_preserves_absolute_omz_and_custom_paths(self):
-        omz, custom = self.work / "absolute omz", self.work / "absolute custom"
-        self.write_maintenance_tool("omz-upgrade", path=omz / "tools/upgrade.sh")
-        owner_marker = f"fixture-{self.base.name}-owner-gh"
-        self.run_update(command="update_omz", overrides={"ZSH": str(omz), "ZSH_CUSTOM": str(custom),
-                        "GH_CONFIG_DIR": ".git/owner-gh-config", "GH_TOKEN": owner_marker})
-        self.assert_target_events(self.events())
-        event = self.maintenance_env()[0]
-        self.assertEqual(event["ZSH"], str(omz))
-        self.assertEqual(event["ZSH_CUSTOM"], str(custom))
-        self.assertEqual(event["GH_CONFIG_DIR"], ".git/owner-gh-config")
-        self.assertEqual(event["GH_TOKEN"], owner_marker)
+        publisher, omz, custom, repos = self.prepare_shell_git_repos(custom=True, with_plugin=False)
+        pin = self.fixture_git("rev-parse", "HEAD", cwd=publisher)
+        output = self.run_update(command=self.shell_pins(pin) + "update_omz; update_p10k",
+                                 overrides={"ZSH": str(omz), "ZSH_CUSTOM": str(custom)})
+        self.assertIn("COUNTS=2,0,0", output)
+        self.assertEqual([e[2] for e in self.git_events()], [str(omz), str(custom / "themes/powerlevel10k")])
+        for path in repos:
+            self.assertEqual(self.fixture_git("rev-parse", "HEAD", cwd=path), pin)
 
-    def test_shell_upgrade_keeps_native_deadline_and_failure_status(self):
-        self.write_maintenance_tool("omz-upgrade", path=self.home / ".oh-my-zsh/tools/upgrade.sh")
-        (self.base / "hang-omz-upgrade").write_text("fixture\n")
-        output = self.run_update(cross=True, timeout="0.1", command="update_omz")
-        self.assert_target_events(self.events())
+    def test_shell_pin_fetch_failure_is_a_failure_in_the_target_account(self):
+        publisher, omz, _, _ = self.prepare_shell_git_repos(with_plugin=False)
+        pin = self.fixture_git("rev-parse", "HEAD", cwd=publisher)
+        before = self.fixture_git("rev-parse", "HEAD", cwd=omz)
+        self.fixture_git("remote", "set-url", "origin", str(self.base / "missing-local-origin"), cwd=omz)
+        output = self.run_update(cross=True, command=self.shell_pins(pin) + "update_omz")
         self.assertIn("COUNTS=0,0,1", output)
-        self.assertIn("Failed: Oh-My-Zsh upgrade (exit code: 124)", (self.base / "update.log").read_text())
-        self.assertFalse((self.home / ".oh-my-zsh/maintenance-omz-upgrade").exists())
+        self.assertEqual(self.fixture_git("rev-parse", "HEAD", cwd=omz), before)
+        self.assertIn("Oh-My-Zsh fetch of " + pin + " failed", (self.base / "update.log").read_text())
 
-    def test_shell_upgrade_dry_run_and_missing_transport_do_not_execute(self):
-        self.write_maintenance_tool("omz-upgrade", path=self.home / ".oh-my-zsh/tools/upgrade.sh")
-        self.run_update(cross=True, dry_run=True, command="update_omz")
-        self.assertEqual(self.events(), [])
-        output = self.run_update(cross=True, transport="none", command="update_omz")
-        self.assertEqual(self.events(), [])
+    def test_shell_pin_dry_run_and_missing_transport_do_not_move(self):
+        publisher, omz, _, _ = self.prepare_shell_git_repos(with_plugin=False)
+        pin = self.fixture_git("rev-parse", "HEAD", cwd=publisher)
+        before = self.fixture_git("rev-parse", "HEAD", cwd=omz)
+        self.run_update(cross=True, dry_run=True, command=self.shell_pins(pin) + "update_omz")
+        self.assertEqual(self.fixture_git("rev-parse", "HEAD", cwd=omz), before)
+        output = self.run_update(cross=True, transport="none", command=self.shell_pins(pin) + "update_omz")
+        self.assertEqual(self.fixture_git("rev-parse", "HEAD", cwd=omz), before)
         self.assertIn("COUNTS=0,0,1", output)
+        self.assertEqual(self.git_events(), [])
 
     def fixture_git(self, *args, cwd=None):
         template = self.artifacts / "empty-git-template"
@@ -1976,7 +1971,9 @@ update_binary_path() {
         for path in repos:
             self.owned_dir(path)
             self.fixture_git("clone", "-q", "--no-hardlinks", str(publisher), str(path))
-            hook = path / ".git/hooks/post-merge"
+            # mac-flywheel local (mac-flywheel#117): the shell add-ons move to a frozen commit with a detached
+            # checkout, never a pull, so the account probe is a post-checkout hook (was post-merge).
+            hook = path / ".git/hooks/post-checkout"
             self.owned_dir(hook.parent)
             hook.write_text("#!/bin/bash\nprintf '%s\\t%s\\t%s\\n' \"$EUID\" \"$HOME\" \"$PWD\" >> " +
                             shlex.quote(str(git_events)) + "\n")
@@ -1990,26 +1987,33 @@ update_binary_path() {
     def git_events(self):
         return [line.split("\t") for line in (self.base / "git-events.tsv").read_text().splitlines()]
 
+    @staticmethod
+    def shell_pins(commit, keys=("omz", "p10k", "zsh-autosuggestions")):
+        # mac-flywheel local (mac-flywheel#117): the fixture's frozen commits, in place of security.sh's.
+        return "declare -gA ACFS_SHELL_GIT_PINS=(" + " ".join(f"[{k}]={commit}" for k in keys) + ")\n"
+
     def test_cross_account_shell_git_updates_and_metadata_use_target_repositories(self):
         publisher, omz, custom, repos = self.prepare_shell_git_repos()
         overrides = {"ZSH": str(self.caller / "foreign omz"), "ZSH_CUSTOM": str(self.caller / "foreign custom"),
                      "GIT_DIR": str(publisher / ".git"), "GIT_WORK_TREE": str(publisher),
                      "GIT_CONFIG_GLOBAL": str(self.caller / "wrong-git-config"), "GIT_SSH_COMMAND": "wrong-caller-command"}
-        command = 'printf "BEFORE=%s,%s\\n" "$(get_version omz)" "$(get_version p10k)"; ' \
-                  'update_omz; update_p10k; update_zsh_plugins; ' \
-                  'printf "AFTER=%s,%s\\n" "$(get_version omz)" "$(get_version p10k)"'
+        # mac-flywheel local (mac-flywheel#117): each checkout moves to its frozen commit (the publisher's newest here).
+        expected = self.fixture_git("rev-parse", "HEAD", cwd=publisher)
+        command = self.shell_pins(expected) + \
+                  'printf "BEFORE=%s,%s\\n" "$(get_version omz)" "$(get_version p10k)"; ' \
+                  'update_omz; update_p10k; update_zsh_plugins'
         output = self.run_update(cross=True, transport="runuser", command=command, overrides=overrides)
         self.assertIn("BEFORE=fixture-v1,fixture-v1", output)
-        self.assertIn("AFTER=fixture-v2,fixture-v2", output)
         self.assertIn("COUNTS=3,0,0", output)
         self.assertEqual(self.git_events(), [[str(self.account.pw_uid), str(self.home), str(path)] for path in repos])
-        expected = self.fixture_git("rev-parse", "HEAD", cwd=publisher)
         for path in repos:
             self.assertEqual(self.fixture_git("rev-parse", "HEAD", cwd=path), expected)
             self.assertEqual((path / "fixture.txt").stat().st_uid, self.account.pw_uid)
-        # Neither dry-run nor a failed account transition may replay a pull.
-        self.run_update(cross=True, dry_run=True, command="update_omz; update_p10k; update_zsh_plugins")
-        self.run_update(cross=True, transport="none", command="update_omz; update_p10k; update_zsh_plugins")
+        # Neither dry-run nor a failed account transition may replay a move; once at the pin, nothing moves again.
+        pins = self.shell_pins(expected)
+        self.run_update(cross=True, dry_run=True, command=pins + "update_omz; update_p10k; update_zsh_plugins")
+        self.run_update(cross=True, transport="none", command=pins + "update_omz; update_p10k; update_zsh_plugins")
+        self.run_update(cross=True, transport="runuser", command=pins + "update_omz; update_p10k; update_zsh_plugins")
         self.assertEqual(len(self.git_events()), len(repos))
 
     def test_same_account_custom_git_paths_ignore_ambient_repository_redirects(self):
@@ -2019,30 +2023,41 @@ update_binary_path() {
                      "GIT_INDEX_FILE": str(self.caller / "unrelated-index"),
                      "GIT_OBJECT_DIRECTORY": str(self.caller / "unrelated-objects"),
                      "GIT_CONFIG_GLOBAL": ".git/config"}
-        command = 'printf "BEFORE=%s,%s\\n" "$(get_version omz)" "$(get_version p10k)"; update_omz; update_p10k'
+        pin = self.fixture_git("rev-parse", "HEAD", cwd=publisher)
+        command = self.shell_pins(pin) + \
+            'printf "BEFORE=%s,%s\\n" "$(get_version omz)" "$(get_version p10k)"; update_omz; update_p10k'
         output = self.run_update(command=command, overrides=overrides)
         self.assertIn("BEFORE=fixture-v1,fixture-v1", output)
         self.assertIn("COUNTS=2,0,0", output)
+        for path in repos:
+            self.assertEqual(self.fixture_git("rev-parse", "HEAD", cwd=path), pin)
         self.assertEqual(self.git_events(), [[str(self.account.pw_uid), str(self.home), str(path)] for path in repos])
         self.assertFalse((self.caller / "unrelated-index").exists())
         self.assertFalse((self.caller / "unrelated-objects").exists())
 
-    def test_shell_git_fast_forward_refusal_is_skip_and_other_failure_is_failure(self):
-        _, _, _, repos = self.prepare_shell_git_repos(with_omz=False, with_plugin=False)
+    def test_shell_pin_local_changes_are_skip_and_other_failure_is_failure(self):
+        # mac-flywheel local (mac-flywheel#117): an edit the move to the frozen commit would overwrite is kept and
+        # skipped (was: a fast-forward refusal); an unreachable origin is a failure. Neither moves the checkout.
+        publisher, _, _, repos = self.prepare_shell_git_repos(with_omz=False, with_plugin=False)
+        pin = self.fixture_git("rev-parse", "HEAD", cwd=publisher)
         path = repos[0]
-        local_file = path / "local.txt"
+        local_file = path / "fixture.txt"
         local_file.write_text("local user work\n")
         self.own(local_file)
-        self.fixture_git("add", "local.txt", cwd=path)
-        self.fixture_git("commit", "-qm", "local user work", cwd=path)
         before = self.fixture_git("rev-parse", "HEAD", cwd=path)
-        output = self.run_update(command="update_p10k")
+        output = self.run_update(command=self.shell_pins(pin) + "update_p10k")
         self.assertIn("COUNTS=0,1,0", output)
         self.assertEqual(self.fixture_git("rev-parse", "HEAD", cwd=path), before)
         self.assertEqual(local_file.read_text(), "local user work\n")
         self.assertEqual(self.git_events(), [])
+        # A newer frozen commit the checkout doesn't have, with origin gone: the fetch fails.
+        self.fixture_git("checkout", "-q", "--", "fixture.txt", cwd=path)
+        payload = publisher / "fixture.txt"
+        payload.write_text("third fixture revision\n")
+        self.fixture_git("commit", "-qam", "third fixture revision", cwd=publisher)
+        newer = self.fixture_git("rev-parse", "HEAD", cwd=publisher)
         self.fixture_git("remote", "set-url", "origin", str(self.base / "missing-local-origin"), cwd=path)
-        output = self.run_update(command="update_p10k")
+        output = self.run_update(command=self.shell_pins(newer) + "update_p10k")
         self.assertIn("COUNTS=0,0,1", output)
         self.assertEqual(self.fixture_git("rev-parse", "HEAD", cwd=path), before)
 
@@ -2072,7 +2087,8 @@ update_p10k
         self.assertTrue(rows)
         for row in rows:
             self.assertEqual(row[:2], [str(self.account.pw_uid), str(self.home)])
-        self.assertTrue(any(row[2].startswith("120 ") for row in rows), rows)
+        # mac-flywheel local (mac-flywheel#117): no 120-second upgrade.sh call any more; the shell add-ons use git's
+        # 60-second deadline.
         self.assertTrue(any(row[2].startswith("60 ") for row in rows), rows)
         self.assertTrue(any(row[2].startswith("--kill-after=30s 5 ") for row in rows), rows)
 
@@ -2359,7 +2375,11 @@ printf 'HELD=%s:%s\n' "$HELD_COUNT" "${UPDATE_HELD_TOOLS[*]}"
         self.owned_dir(custom / "themes/powerlevel10k/.git")
         for plugin in ("zsh-autosuggestions", "zsh-syntax-highlighting"):
             self.owned_dir(custom / "plugins" / plugin / ".git")
+        # mac-flywheel local (mac-flywheel#117): the unheld plugin is moved to its frozen commit (read HEAD, find the
+        # commit locally, check it out detached) instead of pulled.
+        pin = "e6683f20e5c38d3e5447f45845d04ddda75d0f23"
         output = self.run_update(command=r'''
+declare -gA ACFS_SHELL_GIT_PINS=([omz]=PIN [p10k]=PIN [zsh-autosuggestions]=PIN [zsh-syntax-highlighting]=PIN)
 # Network acquisition is inert; normal selection, shell path resolution and
 # hold lookup decide whether each repository reaches the git boundary.
 update_run_shell_git() { printf '%s\n' "$*" >> "$TEST_ROOT/events.tsv"; printf 'updated\n'; }
@@ -2367,8 +2387,10 @@ update_run_selected_module shell.omz update_omz
 update_run_selected_module shell.omz update_p10k
 update_run_selected_module shell.omz update_zsh_plugins
 printf 'HELD=%s:%s\n' "$HELD_COUNT" "${UPDATE_HELD_TOOLS[*]}"
-''')
-        self.assertEqual(self.events(), [[str(custom / "plugins/zsh-syntax-highlighting") + " pull --ff-only"]])
+'''.replace("PIN", pin))
+        plugin = str(custom / "plugins/zsh-syntax-highlighting")
+        self.assertEqual(self.events(), [[f"{plugin} rev-parse HEAD"], [f"{plugin} cat-file -e {pin}^{{commit}}"],
+                                         [f"{plugin} -c advice.detachedHead=false checkout -q --detach {pin}"]])
         self.assertIn("COUNTS=1,3,0", output)
         self.assertIn("HELD=3:omz p10k zsh-autosuggestions", output)
 

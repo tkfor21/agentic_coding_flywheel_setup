@@ -259,20 +259,40 @@ modules:
       runner: sh
       args: ["--", "--unattended", "--keep-zshrc"]
     install:
+      # mac-flywheel local (mac-flywheel#117): each add-on is fetched at its frozen commit, the same one as security.sh
+      # ACFS_SHELL_GIT_PINS (tests/unit/test_shell_addon_pins.bats checks they match), never a live default branch.
       - |
         # Install Powerlevel10k
-        if [[ ! -d ~/.oh-my-zsh/custom/themes/powerlevel10k ]]; then
-          git clone --depth=1 https://github.com/romkatv/powerlevel10k.git ~/.oh-my-zsh/custom/themes/powerlevel10k
+        d=~/.oh-my-zsh/custom/themes/powerlevel10k
+        if [[ ! -d "$d" ]]; then
+          rm -rf "$d.acfs-partial"
+          git init -q "$d.acfs-partial"
+          git -C "$d.acfs-partial" remote add origin https://github.com/romkatv/powerlevel10k.git
+          git -C "$d.acfs-partial" fetch -q --no-tags --depth 1 origin 64df59615df306c7a8bb37d0a5a1ebc46337dfb1
+          git -C "$d.acfs-partial" -c advice.detachedHead=false checkout -q --detach 64df59615df306c7a8bb37d0a5a1ebc46337dfb1
+          mv "$d.acfs-partial" "$d"
         fi
       - |
         # Install zsh-autosuggestions
-        if [[ ! -d ~/.oh-my-zsh/custom/plugins/zsh-autosuggestions ]]; then
-          git clone https://github.com/zsh-users/zsh-autosuggestions ~/.oh-my-zsh/custom/plugins/zsh-autosuggestions
+        d=~/.oh-my-zsh/custom/plugins/zsh-autosuggestions
+        if [[ ! -d "$d" ]]; then
+          rm -rf "$d.acfs-partial"
+          git init -q "$d.acfs-partial"
+          git -C "$d.acfs-partial" remote add origin https://github.com/zsh-users/zsh-autosuggestions.git
+          git -C "$d.acfs-partial" fetch -q --no-tags --depth 1 origin 85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5
+          git -C "$d.acfs-partial" -c advice.detachedHead=false checkout -q --detach 85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5
+          mv "$d.acfs-partial" "$d"
         fi
       - |
         # Install zsh-syntax-highlighting
-        if [[ ! -d ~/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting ]]; then
-          git clone https://github.com/zsh-users/zsh-syntax-highlighting.git ~/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting
+        d=~/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting
+        if [[ ! -d "$d" ]]; then
+          rm -rf "$d.acfs-partial"
+          git init -q "$d.acfs-partial"
+          git -C "$d.acfs-partial" remote add origin https://github.com/zsh-users/zsh-syntax-highlighting.git
+          git -C "$d.acfs-partial" fetch -q --no-tags --depth 1 origin e6683f20e5c38d3e5447f45845d04ddda75d0f23
+          git -C "$d.acfs-partial" -c advice.detachedHead=false checkout -q --detach e6683f20e5c38d3e5447f45845d04ddda75d0f23
+          mv "$d.acfs-partial" "$d"
         fi
       - |
         # Install ACFS zshrc
@@ -4214,9 +4234,12 @@ modules:
     tags: [orchestration, maintenance]
     dependencies:
       - acfs.update
+    # mac-flywheel local (mac-flywheel#116): installed means the timer unit exists (a file, or the /dev/null link of a
+    # mask). is-enabled read a timer the user turned off as "not installed", so every resume re-ran this module and
+    # turned it back on.
     installed_check:
       run_as: target_user
-      command: "systemctl --user is-enabled acfs-nightly-update.timer 2>/dev/null"
+      command: "test -e ~/.config/systemd/user/acfs-nightly-update.timer || test -L ~/.config/systemd/user/acfs-nightly-update.timer"
     install:
       - mkdir -p ~/.acfs/scripts ~/.config/systemd/user
       - |
@@ -4263,9 +4286,11 @@ modules:
           curl "${CURL_ARGS[@]}" "${ACFS_RAW}/scripts/templates/acfs-nightly-update.service" -o ~/.config/systemd/user/acfs-nightly-update.service
         fi
       - |
-        # Reload systemd and enable the timer
+        # Reload systemd and enable the timer. mac-flywheel local (mac-flywheel#116): enable only, don't start. This runs before
+        # finalize deploys the new update code, and a started Persistent=true timer can fire a catch-up run of the old
+        # code at once. finalize (configure_acfs_nightly_timer) starts it after the deploy.
         systemctl --user daemon-reload
-        systemctl --user enable --now acfs-nightly-update.timer
+        systemctl --user enable acfs-nightly-update.timer
     verify:
       - systemctl --user is-enabled acfs-nightly-update.timer
     notes:

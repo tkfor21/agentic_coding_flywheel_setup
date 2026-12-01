@@ -1225,6 +1225,78 @@ update_pinned_cargo_crate_version() {
     printf '%s\n' "$version"
 }
 
+# mac-flywheel local (mac-flywheel#117): the frozen commit of a shell add-on (security.sh ACFS_SHELL_GIT_PINS, loaded on
+# demand). Refuses an add-on with no pin and anything but a full 40-character commit SHA.
+update_pinned_shell_git_commit() {
+    local key="$1" commit=""
+    if ! declare -p ACFS_SHELL_GIT_PINS >/dev/null 2>&1 && declare -F update_require_security >/dev/null 2>&1; then
+        update_require_security >/dev/null 2>&1 || true
+    fi
+    if declare -p ACFS_SHELL_GIT_PINS >/dev/null 2>&1; then
+        commit="${ACFS_SHELL_GIT_PINS[$key]:-}"
+    fi
+    if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "Refusing $key commit '${commit:-<unset>}': ACFS keeps shell add-ons only at a frozen 40-character commit" >&2
+        return 1
+    fi
+    printf '%s\n' "$commit"
+}
+
+# mac-flywheel local (mac-flywheel#117): put a shell add-on's git checkout at its frozen commit, detached. Never pulls a
+# branch. Fetches the commit only when the checkout doesn't have it. Local edits that the move would overwrite are a
+# skip, never forced; any other git failure is a failure. Like the pull-based steps it replaces, a failure is counted
+# by log_item and the function still returns 0, so one add-on never stops the rest of the shell updates.
+update_hold_shell_git_at_pin() {
+    local key="$1" label="$2" dir="$3" pin="" head="" output="" exit_code=0 shallow=""
+    local -a fetch_args=()
+
+    if ! pin="$(update_pinned_shell_git_commit "$key" 2>&1)"; then
+        log_item "fail" "$label" "$pin"
+        return 0
+    fi
+    if [[ ! -d "$dir/.git" ]]; then
+        log_item "skip" "$label" "not a git repo"
+        return 0
+    fi
+    if ! head="$(update_run_shell_git "$dir" rev-parse HEAD 2>&1)"; then
+        log_item "fail" "$label" "cannot read the checkout's commit"
+        log_to_file "$label rev-parse failed: $head"
+        return 0
+    fi
+    if [[ "$head" == "$pin" ]]; then
+        log_item "ok" "$label" "at its frozen commit ${pin:0:7}"
+        return 0
+    fi
+    if update_is_read_only_mode; then
+        log_item "skip" "$label" "dry-run: would move ${head:0:7} to its frozen commit ${pin:0:7}"
+        return 0
+    fi
+
+    if ! update_run_shell_git "$dir" cat-file -e "${pin}^{commit}" >/dev/null 2>&1; then
+        shallow="$(update_run_shell_git "$dir" rev-parse --is-shallow-repository 2>/dev/null || true)"
+        fetch_args=(fetch -q --no-tags)
+        [[ "$shallow" == "true" ]] && fetch_args+=(--depth 1)
+        output="$(update_run_shell_git "$dir" "${fetch_args[@]}" origin "$pin" 2>&1)" || exit_code=$?
+        if [[ $exit_code -ne 0 ]]; then
+            log_item "fail" "$label" "cannot fetch its frozen commit ${pin:0:7}"
+            log_to_file "$label fetch of $pin failed: $output"
+            return 0
+        fi
+    fi
+
+    output="$(update_run_shell_git "$dir" -c advice.detachedHead=false checkout -q --detach "$pin" 2>&1)" || exit_code=$?
+    if [[ $exit_code -ne 0 ]]; then
+        log_to_file "$label checkout of $pin failed: $output"
+        if grep -qi "local changes\|would be overwritten" <<< "$output"; then
+            log_item "skip" "$label" "local changes detected; left at ${head:0:7}, frozen commit is ${pin:0:7}"
+            return 0
+        fi
+        log_item "fail" "$label" "cannot check out its frozen commit ${pin:0:7}"
+        return 0
+    fi
+    log_item "ok" "$label moved to its frozen commit ${pin:0:7}" "was ${head:0:7}"
+}
+
 # The pinned Node is installed. Any other installed Node, such as a newer alpha, doesn't count.
 update_has_nvm_node() {
     update_nvm_node_bin_dir >/dev/null
@@ -11359,36 +11431,9 @@ update_omz() {
         return 0
     fi
 
-    capture_version_before "omz"
-
-    # OMZ has its own upgrade script that handles everything
-    # Set DISABLE_UPDATE_PROMPT to avoid interactive prompts
-    local upgrade_script="$omz_dir/tools/upgrade.sh"
-    if [[ -x "$upgrade_script" ]]; then
-        local env_bin=""
-        env_bin="$(update_system_binary_path env 2>/dev/null || true)"
-        [[ -n "$env_bin" ]] || { log_item "fail" "Oh-My-Zsh" "system env unavailable"; return 1; }
-        run_cmd "Oh-My-Zsh upgrade" update_run_shell_command 120 "$env_bin" DISABLE_UPDATE_PROMPT=true "$upgrade_script"
-    elif [[ -f "$upgrade_script" ]]; then
-        local env_bin="" bash_bin=""
-        env_bin="$(update_system_binary_path env 2>/dev/null || true)"
-        bash_bin="$(update_system_binary_path bash 2>/dev/null || true)"
-        [[ -n "$env_bin" && -n "$bash_bin" ]] || { log_item "fail" "Oh-My-Zsh" "system env/bash unavailable"; return 1; }
-        run_cmd "Oh-My-Zsh upgrade" update_run_shell_command 120 "$env_bin" DISABLE_UPDATE_PROMPT=true "$bash_bin" "$upgrade_script"
-    else
-        # Fallback to git pull
-        if [[ -d "$omz_dir/.git" ]]; then
-            run_cmd "Oh-My-Zsh (git pull)" update_run_shell_git "$omz_dir" pull --ff-only
-        else
-            log_item "skip" "Oh-My-Zsh" "no upgrade mechanism found"
-            return 0
-        fi
-    fi
-
-    # Show version change without double-counting
-    if capture_version_after "omz"; then
-        update_say "       ${DIM}%s → %s${NC}\n" "${VERSION_BEFORE[omz]}" "${VERSION_AFTER[omz]}"
-    fi
+    # mac-flywheel local (mac-flywheel#117): Oh My Zsh stays at its frozen commit. Its own tools/upgrade.sh (and the
+    # `git pull` fallback) followed live master, which moved acfs-local 6010fb6 -> c014070 on 2026-11-18.
+    update_hold_shell_git_at_pin omz "Oh-My-Zsh" "$omz_dir"
 }
 
 # Update Powerlevel10k theme via git
@@ -11403,44 +11448,9 @@ update_p10k() {
         return 0
     fi
 
-    if [[ ! -d "$p10k_dir/.git" ]]; then
-        log_item "skip" "Powerlevel10k" "not a git repo"
-        return 0
-    fi
-
-    if update_is_read_only_mode; then
-        log_item "skip" "Powerlevel10k" "dry-run: git pull --ff-only"
-        return 0
-    fi
-
-    capture_version_before "p10k"
-
-    # Use --ff-only to avoid merge conflicts
-    local output=""
-    local exit_code=0
-    output=$(update_run_shell_git "$p10k_dir" pull --ff-only 2>&1) || exit_code=$?
-
-    if [[ $exit_code -eq 0 ]]; then
-        if ! grep -q "Already up to date" <<< "$output"; then
-            if capture_version_after "p10k"; then
-                log_item "ok" "Powerlevel10k updated" "${VERSION_BEFORE[p10k]} → ${VERSION_AFTER[p10k]}"
-            else
-                log_item "ok" "Powerlevel10k updated" "(version unchanged)"
-            fi
-        else
-            log_item "ok" "Powerlevel10k" "already up to date"
-        fi
-    else
-        # Check if it's a ff-only failure (local changes)
-        if grep -qi "fatal.*not possible to fast-forward" <<< "$output"; then
-            log_item "skip" "Powerlevel10k" "local changes detected, manual merge required"
-            log_to_file "P10K update failed: $output"
-        else
-            log_item "fail" "Powerlevel10k" "git pull failed"
-            log_to_file "P10K update failed: $output"
-            # Note: log_item "fail" already increments FAIL_COUNT
-        fi
-    fi
+    # mac-flywheel local (mac-flywheel#117): Powerlevel10k stays at its frozen commit instead of `git pull --ff-only`
+    # on its live default branch.
+    update_hold_shell_git_at_pin p10k "Powerlevel10k" "$p10k_dir"
 }
 
 # Update zsh plugins via git
@@ -11453,12 +11463,9 @@ update_zsh_plugins() {
     fi
     local plugins_dir="$zsh_custom/plugins"
 
-    if update_is_read_only_mode; then
-        log_item "skip" "zsh plugins" "dry-run: git pull --ff-only"
-        return 0
-    fi
-
-    # Known plugins to update
+    # Known plugins. mac-flywheel local (mac-flywheel#117): each one ACFS installs stays at its frozen commit
+    # (security.sh ACFS_SHELL_GIT_PINS) instead of `git pull --ff-only` on its live default branch. ACFS doesn't install
+    # zsh-completions or zsh-history-substring-search, so they have no frozen commit and are left as they are.
     local -a plugins=(
         "zsh-autosuggestions"
         "zsh-syntax-highlighting"
@@ -11466,8 +11473,7 @@ update_zsh_plugins() {
         "zsh-history-substring-search"
     )
 
-    local updated=0
-    local skipped=0
+    local found=0
 
     for plugin in "${plugins[@]}"; do
         local plugin_dir="$plugins_dir/$plugin"
@@ -11475,6 +11481,7 @@ update_zsh_plugins() {
         if [[ ! -d "$plugin_dir" ]]; then
             continue
         fi
+        ((found += 1))
 
         update_skip_held_tool "$plugin" "$plugin" && continue
 
@@ -11484,30 +11491,15 @@ update_zsh_plugins() {
             continue
         fi
 
-        local output=""
-        local exit_code=0
-        output=$(update_run_shell_git "$plugin_dir" pull --ff-only 2>&1) || exit_code=$?
-
-        if [[ $exit_code -eq 0 ]]; then
-            if ! grep -q "Already up to date" <<< "$output"; then
-                log_item "ok" "$plugin" "updated"
-                ((updated += 1))
-            else
-                ((skipped += 1))
-            fi
-        else
-            if grep -qi "fatal.*not possible to fast-forward" <<< "$output"; then
-                log_item "skip" "$plugin" "local changes"
-            else
-                log_item "fail" "$plugin" "git pull failed"
-                log_to_file "$plugin update failed: $output"
-            fi
+        if ! update_pinned_shell_git_commit "$plugin" >/dev/null 2>&1; then
+            log_item "skip" "$plugin" "no frozen commit (not installed by ACFS); left as it is"
+            continue
         fi
+
+        update_hold_shell_git_at_pin "$plugin" "$plugin" "$plugin_dir"
     done
 
-    if [[ $updated -eq 0 && $skipped -gt 0 ]]; then
-        log_item "ok" "zsh plugins" "$skipped plugins already up to date"
-    elif [[ $updated -eq 0 && $skipped -eq 0 ]]; then
+    if [[ $found -eq 0 ]]; then
         log_item "skip" "zsh plugins" "no plugins installed"
     fi
 }

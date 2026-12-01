@@ -6920,11 +6920,26 @@ for required_path in "$service_src" "$timer_src" "$wrapper"; do
     fi
 done
 
+# mac-flywheel local (mac-flywheel#116): a timer the user turned off stays off. Read its state before touching the
+# unit files: "disabled" means installed and turned off, "masked" means its unit is a /dev/null link (never copy over
+# it). Enabling a turned-off Persistent=true timer fires a catch-up run at once.
+timer_state="$(systemctl --user is-enabled acfs-nightly-update.timer 2>/dev/null || true)"
+case "$timer_state" in
+    masked|masked-runtime)
+        printf "%s\n" "ACFS_NIGHTLY_LEFT_OFF: masked"
+        exit 0
+        ;;
+esac
+
 mkdir -p "$HOME/.config/systemd/user"
 cp "$service_src" "$HOME/.config/systemd/user/acfs-nightly-update.service"
 cp "$timer_src" "$HOME/.config/systemd/user/acfs-nightly-update.timer"
 chmod 755 "$wrapper"
 systemctl --user daemon-reload
+if [[ "$timer_state" == "disabled" ]]; then
+    printf "%s\n" "ACFS_NIGHTLY_LEFT_OFF: disabled"
+    exit 0
+fi
 systemctl --user enable --now acfs-nightly-update.timer
 systemctl --user is-enabled acfs-nightly-update.timer >/dev/null
 ' 2>&1)" || status=$?
@@ -6942,6 +6957,11 @@ systemctl --user is-enabled acfs-nightly-update.timer >/dev/null
         if [[ -n "$output" ]]; then
             log_detail "$output"
         fi
+        return 0
+    fi
+
+    if [[ "$output" == *"ACFS_NIGHTLY_LEFT_OFF: "* ]]; then
+        log_detail "ACFS nightly update timer left off (${output##*ACFS_NIGHTLY_LEFT_OFF: }, as the user set it); unit files refreshed unless masked"
         return 0
     fi
 
@@ -8275,6 +8295,33 @@ setup_shell() {
     log_success "Shell setup complete"
 }
 
+# mac-flywheel local (mac-flywheel#117): clone a shell add-on at its frozen commit (security.sh ACFS_SHELL_GIT_PINS),
+# detached, as the target user. A plain `git clone` took each project's live default branch. Builds the checkout next to
+# $dir and moves it into place only when the commit is checked out, so a failed fetch leaves no half-made directory that
+# a resume would mistake for an installed add-on.
+acfs_clone_shell_addon_at_pin() {
+    local key="$1" url="$2" dir="$3" pin="" staging=""
+    if declare -p ACFS_SHELL_GIT_PINS >/dev/null 2>&1; then
+        pin="${ACFS_SHELL_GIT_PINS[$key]:-}"
+    fi
+    if [[ ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
+        log_error "Refusing $key commit '${pin:-<unset>}': ACFS installs shell add-ons only at a frozen 40-character commit"
+        return 1
+    fi
+    staging="${dir}.acfs-partial"
+    run_as_target rm -rf "$staging" || return 1
+    if run_as_target git init -q "$staging" &&
+        run_as_target git -C "$staging" remote add origin "$url" &&
+        run_as_target git -C "$staging" fetch -q --no-tags --depth 1 origin "$pin" &&
+        run_as_target git -C "$staging" -c advice.detachedHead=false checkout -q --detach "$pin" &&
+        run_as_target mv "$staging" "$dir"; then
+        return 0
+    fi
+    run_as_target rm -rf "$staging" || true
+    log_error "Failed to install $key at its frozen commit $pin from $url"
+    return 1
+}
+
 setup_shell_legacy_omz() {
     # Install Oh My Zsh for target user
     # (Ubuntu path only; Arch-family systems keep their existing prompt setup.)
@@ -8312,7 +8359,7 @@ setup_shell_legacy_omz() {
     local p10k_dir="$omz_dir/custom/themes/powerlevel10k"
     if [[ "$ACFS_DISTRO_FAMILY" != "arch" ]] && [[ ! -d "$p10k_dir" ]]; then
         log_detail "Installing Powerlevel10k theme"
-        try_step "Installing Powerlevel10k theme" run_as_target git clone --depth=1 https://github.com/romkatv/powerlevel10k.git "$p10k_dir" || return 1
+        try_step "Installing Powerlevel10k theme" acfs_clone_shell_addon_at_pin p10k https://github.com/romkatv/powerlevel10k.git "$p10k_dir" || return 1
     fi
 
     # Install zsh plugins
@@ -8320,12 +8367,12 @@ setup_shell_legacy_omz() {
 
     if [[ "$ACFS_DISTRO_FAMILY" != "arch" ]] && [[ ! -d "$custom_plugins/zsh-autosuggestions" ]]; then
         log_detail "Installing zsh-autosuggestions"
-        try_step "Installing zsh-autosuggestions" run_as_target git clone https://github.com/zsh-users/zsh-autosuggestions "$custom_plugins/zsh-autosuggestions" || return 1
+        try_step "Installing zsh-autosuggestions" acfs_clone_shell_addon_at_pin zsh-autosuggestions https://github.com/zsh-users/zsh-autosuggestions.git "$custom_plugins/zsh-autosuggestions" || return 1
     fi
 
     if [[ "$ACFS_DISTRO_FAMILY" != "arch" ]] && [[ ! -d "$custom_plugins/zsh-syntax-highlighting" ]]; then
         log_detail "Installing zsh-syntax-highlighting"
-        try_step "Installing zsh-syntax-highlighting" run_as_target git clone https://github.com/zsh-users/zsh-syntax-highlighting.git "$custom_plugins/zsh-syntax-highlighting" || return 1
+        try_step "Installing zsh-syntax-highlighting" acfs_clone_shell_addon_at_pin zsh-syntax-highlighting https://github.com/zsh-users/zsh-syntax-highlighting.git "$custom_plugins/zsh-syntax-highlighting" || return 1
     fi
 
     # Copy ACFS zshrc

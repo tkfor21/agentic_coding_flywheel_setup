@@ -1200,9 +1200,11 @@ INSTALL_ACFS_NIGHTLY
         log_info "dry-run: install: systemctl --user daemon-reload (target_user)"
     else
         if ! run_as_target_shell <<'INSTALL_ACFS_NIGHTLY'
-# Reload systemd and enable the timer
+# Reload systemd and enable the timer. mac-flywheel local (mac-flywheel#116): enable only, don't start. This runs before
+# finalize deploys the new update code, and a started Persistent=true timer can fire a catch-up run of the old
+# code at once. finalize (configure_acfs_nightly_timer) starts it after the deploy.
 systemctl --user daemon-reload
-systemctl --user enable --now acfs-nightly-update.timer
+systemctl --user enable acfs-nightly-update.timer
 INSTALL_ACFS_NIGHTLY
         then
             log_warn "acfs.nightly: install command failed: systemctl --user daemon-reload"

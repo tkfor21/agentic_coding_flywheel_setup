@@ -6,7 +6,7 @@
 # ============================================================
 # Data-only manifest index. Safe to source.
 
-ACFS_MANIFEST_SHA256="8a4948c2ded3c5ac7fe03cd7452dc5263ba53fc421e44a191488507dcc49a419"
+ACFS_MANIFEST_SHA256="7d3db8a9647c4c7dd9c40273ac86ea29cad308ce55153fc5d06fe0ae132c7184"
 
 ACFS_MODULES_IN_ORDER=(
   "base.system"
@@ -953,7 +953,7 @@ claude_settings_has_command_hook "$settings" "$pcr_command_pattern" ||
   ['utils.aadc']='command -v aadc'
   ['utils.caut']='command -v caut'
   ['acfs.workspace']='test -d /data/projects/my_first_project'
-  ['acfs.nightly']='systemctl --user is-enabled acfs-nightly-update.timer 2>/dev/null'
+  ['acfs.nightly']='test -e ~/.config/systemd/user/acfs-nightly-update.timer || test -L ~/.config/systemd/user/acfs-nightly-update.timer'
 )
 
 declare -gA ACFS_MODULE_INSTALLED_CHECK_RUN_AS=(
