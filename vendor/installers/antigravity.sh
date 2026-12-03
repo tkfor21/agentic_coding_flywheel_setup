@@ -122,10 +122,15 @@ fetch_manifest() {
 # mac-flywheel local patch (vendored copy; the original's sha256 is 62966c07...): use this recorded linux_arm64
 # manifest (1.5.9, what the last passing e2e 20261116-024249 installed; the URL is versioned) instead of the server's
 # "latest" one. The sha512 check below still verifies the payload. Other platforms aren't frozen, so they refuse.
+# linux_amd64 (mac-flywheel#126, the x86-64 LAN server): the same 1.5.9 build, uploaded 5 s after the arm64 one
+# (2026-11-14 04:52 UTC); its sha512 was computed on 2026-12-03 from bytes whose MD5 matched Google Cloud Storage's
+# own x-goog-hash for the object.
 if [ "$platform" = "linux_arm64" ]; then
     manifest_json='{"version":"1.5.9","url":"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.9-4515810895593472/linux-arm/cli_linux_arm64.tar.gz","sha512":"16c632a09b81f598f7652bc11180861f9d2ee4408ffa161dadc83b2010de7a9cd055e97b4b46cd01903e35c0e8bf21d8262462ba7c5f168cc6dada9ac3d522c0"}'
+elif [ "$platform" = "linux_amd64" ]; then
+    manifest_json='{"version":"1.5.9","url":"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.9-4515810895593472/linux-x64/cli_linux_x64.tar.gz","sha512":"d01eb13ba7750eed18907f1ae8860864371e0ad9064415e8d033d22b4bd7b9b4e4c7f962058520b452d67db1c33163d9a889d55a7dffa159596ec6cd91a87b79"}'
 else
-    echo "Fatal: mac-flywheel pins the Antigravity CLI for linux_arm64 only (this is $platform)." >&2
+    echo "Fatal: mac-flywheel pins the Antigravity CLI for linux_arm64 and linux_amd64 only (this is $platform)." >&2
     exit 1
 fi
 if [ -z "$manifest_json" ]; then

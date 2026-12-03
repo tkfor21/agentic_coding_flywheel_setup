@@ -1177,6 +1177,11 @@ _mf_srps_start_fixture() { # $1 = pgrep result (0: a process exists, 1: none)
     assert_success
     run grep -F '16c632a09b81f598f7652bc11180861f9d2ee4408ffa161dadc83b2010de7a9cd055e97b4b46cd01903e35c0e8bf21d8262462ba7c5f168cc6dada9ac3d522c0' "$copy"
     assert_success
+    # mac-flywheel#126: the LAN server is x86-64, so the same 1.5.9 build is recorded for linux_amd64 too.
+    run grep -F 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.9-4515810895593472/linux-x64/cli_linux_x64.tar.gz' "$copy"
+    assert_success
+    run grep -F 'd01eb13ba7750eed18907f1ae8860864371e0ad9064415e8d033d22b4bd7b9b4e4c7f962058520b452d67db1c33163d9a889d55a7dffa159596ec6cd91a87b79' "$copy"
+    assert_success
     run grep -E 'manifest_json=\$\(fetch_manifest' "$copy"
     assert_failure
 }
