@@ -330,6 +330,18 @@ try_step_eval() {
 # Returns: Command exit code (but doesn't update error state on failure)
 #
 # Use for non-critical steps that shouldn't stop installation
+# mac-flywheel local (mac-flywheel#124): where an optional step's output is kept: <install log dir>/optional/<step>.log,
+# <step> being its description in lowercase with runs of anything else as "-". Fails (and the output is discarded, as
+# before) when there's no install log or the directory can't be made.
+_acfs_optional_step_log_path() {
+    local description="$1" dir="" slug=""
+    [[ -n "${ACFS_LOG_FILE:-}" ]] || return 1
+    dir="$(dirname "$ACFS_LOG_FILE")/optional"
+    mkdir -p "$dir" 2>/dev/null || return 1
+    slug="$(printf '%s' "$description" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-*//; s/-*$//' | cut -c1-80)"
+    printf '%s/%s.log\n' "$dir" "${slug:-step}"
+}
+
 try_step_optional() {
     local description="$1"
     shift
@@ -348,8 +360,13 @@ try_step_optional() {
         log_detail "$description (optional)..."
     fi
 
-    local exit_code=0
-    "$@" >/dev/null 2>&1 || exit_code=$?
+    local exit_code=0 step_log="" line=""
+    step_log="$(_acfs_optional_step_log_path "$description")" || step_log=""
+    if [[ -n "$step_log" ]]; then
+        "$@" >"$step_log" 2>&1 || exit_code=$?
+    else
+        "$@" >/dev/null 2>&1 || exit_code=$?
+    fi
 
     if [[ $exit_code -ne 0 ]]; then
         if type -t state_step_result &>/dev/null; then
@@ -357,6 +374,14 @@ try_step_optional() {
         fi
         if type -t log_warn &>/dev/null; then
             log_warn "$description failed (non-critical)"
+        fi
+        # mac-flywheel local (mac-flywheel#124): say why. The last lines are printable ASCII only, so installer
+        # output can't drive the terminal or the log viewer.
+        if [[ -n "$step_log" ]] && type -t log_detail &>/dev/null; then
+            log_detail "exit code $exit_code; full output: $step_log"
+            while IFS= read -r line; do
+                log_detail "| $line"
+            done < <(tail -n 20 "$step_log" 2>/dev/null | LC_ALL=C tr -cd '\011\012\040-\176')
         fi
     elif type -t state_step_result &>/dev/null; then
         state_step_result "$CURRENT_PHASE" "$description" success false || true

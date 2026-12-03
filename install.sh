@@ -8571,18 +8571,38 @@ install_cli_tools() {
     if acfs_use_generated_category "network"; then
         log_detail "Using generated installers for network (phase 5)"
         acfs_run_generated_category_phase "network" "5" || cli_phase_rc=1
-    elif acfs_legacy_module_selected "network.tailscale"; then
-        if acfs_should_skip_module "network.tailscale"; then
-            log_detail "Tailscale already installed"
-        else
-            log_detail "Installing Tailscale..."
-            if acfs_try_module_step "network.tailscale" "Installing Tailscale" install_tailscale; then
-                log_success "Tailscale installed"
+    else
+        if acfs_legacy_module_selected "network.tailscale"; then
+            if acfs_should_skip_module "network.tailscale"; then
+                log_detail "Tailscale already installed"
             else
-                log_warn "Tailscale installation failed (continuing with the remaining phases)"
-                if acfs_legacy_module_is_required "network.tailscale"; then
-                    cli_phase_rc=1
+                log_detail "Installing Tailscale..."
+                if acfs_try_module_step "network.tailscale" "Installing Tailscale" install_tailscale; then
+                    log_success "Tailscale installed"
+                else
+                    log_warn "Tailscale installation failed (continuing with the remaining phases)"
+                    if acfs_legacy_module_is_required "network.tailscale"; then
+                        cli_phase_rc=1
+                    fi
                 fi
+            fi
+        fi
+        # mac-flywheel local (mac-flywheel#120): the legacy path installed only Tailscale, so network.ssh_keepalive
+        # (optional, on by default) never ran on a fresh install; only a later --resume applied it. Run its generated
+        # installer here, under the same selection and already-installed checks.
+        if acfs_legacy_module_selected "network.ssh_keepalive"; then
+            if acfs_should_skip_module "network.ssh_keepalive"; then
+                log_detail "SSH keepalive already configured"
+            elif declare -F acfs_generated_install_network_ssh_keepalive >/dev/null 2>&1; then
+                if ! acfs_try_module_step "network.ssh_keepalive" "Configuring SSH keepalive" \
+                    acfs_generated_install_network_ssh_keepalive; then
+                    log_warn "SSH keepalive configuration failed (continuing with the remaining phases)"
+                    if acfs_legacy_module_is_required "network.ssh_keepalive"; then
+                        cli_phase_rc=1
+                    fi
+                fi
+            else
+                log_warn "SSH keepalive not configured: its generated installer isn't loaded"
             fi
         fi
     fi

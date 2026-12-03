@@ -935,3 +935,70 @@ EOF
     run state_has_required_failures
     assert_failure
 }
+
+# mac-flywheel local (mac-flywheel#124): try_step_optional threw away an optional step's output ("$@" >/dev/null 2>&1),
+# so a failed optional installer left only "Installing APR failed (non-critical)". Each optional step's output now goes
+# to <install log dir>/optional/<step>.log, and a failure adds its exit code and last lines to the install log.
+mf_noisy_failure() { printf 'out-line\n'; printf 'err-line\n' >&2; return 3; }
+mf_quiet_success() { printf 'all good\n'; }
+
+@test "optional step output is kept in a per-step log next to the install log (#124)" {
+    local logdir
+    logdir="$(create_temp_dir)"
+    export ACFS_LOG_FILE="$logdir/install-20261203_120000.log"
+
+    run try_step_optional 'Installing APR' mf_noisy_failure
+    [ "$status" -eq 3 ]
+    [ -f "$logdir/optional/installing-apr.log" ]
+    grep -qx 'out-line' "$logdir/optional/installing-apr.log"
+    grep -qx 'err-line' "$logdir/optional/installing-apr.log"
+}
+
+@test "a failed optional step reports its exit code, log path and last lines (#124)" {
+    local logdir
+    logdir="$(create_temp_dir)"
+    export ACFS_LOG_FILE="$logdir/install-20261203_120000.log"
+
+    run try_step_optional 'Installing APR' mf_noisy_failure
+    [[ "$output" == *"Installing APR failed (non-critical)"* ]]
+    [[ "$output" == *"exit code 3"* ]]
+    [[ "$output" == *"$logdir/optional/installing-apr.log"* ]]
+    [[ "$output" == *"| err-line"* ]]
+}
+
+@test "a successful optional step keeps its output and reports nothing extra (#124)" {
+    local logdir
+    logdir="$(create_temp_dir)"
+    export ACFS_LOG_FILE="$logdir/install-20261203_120000.log"
+
+    run try_step_optional 'Installing Meta Skill' mf_quiet_success
+    assert_success
+    grep -qx 'all good' "$logdir/optional/installing-meta-skill.log"
+    [[ "$output" != *"exit code"* ]]
+}
+
+@test "without an install log, optional output is discarded as before (#124)" {
+    unset ACFS_LOG_FILE
+    local before
+    before="$(find "$BATS_TEST_TMPDIR" -name '*.log' | wc -l)"
+
+    run try_step_optional 'Installing APR' mf_noisy_failure
+    [ "$status" -eq 3 ]
+    [[ "$output" != *"err-line"* ]]
+    [ "$(find "$BATS_TEST_TMPDIR" -name '*.log' | wc -l)" -eq "$before" ]
+}
+
+@test "terminal control bytes from an optional step never reach the install log (#124)" {
+    local logdir
+    logdir="$(create_temp_dir)"
+    export ACFS_LOG_FILE="$logdir/install-20261203_120000.log"
+    mf_hostile() { printf 'boom \033]0;pwned\007 \233done\n' >&2; return 1; }
+
+    run try_step_optional 'Installing Hostile' mf_hostile
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"| boom"* ]]
+    # The logger's own color codes may contain ESC; the step's injected OSC title, BEL and one-byte CSI must not.
+    if printf '%s' "$output" | LC_ALL=C grep -q -e "$(printf '\033')]0;" -e "$(printf '\007')" -e "$(printf '\233')"; then
+        false
+    fi
+}
