@@ -3,8 +3,8 @@
 
 installers:
   antigravity:
-    url: "https://raw.githubusercontent.com/tkfor21/agentic_coding_flywheel_setup/627cb969cc62400c29b134e0d2153c7ad546bde2/vendor/installers/antigravity.sh"
-    sha256: "855dae3c057f3d7caab60558136346172027d974e7b1dd4517b242cb694af6a9"
+    url: "https://raw.githubusercontent.com/tkfor21/agentic_coding_flywheel_setup/9fde4c04b924dcb0357b0a38dbd79446cc356eed/vendor/installers/antigravity.sh"
+    sha256: "64133ccc4be7a0c2017ce06c35904ebb8f3dd1e1253d716a6c691a64bb74612d"
 
   apr:
     url: "https://raw.githubusercontent.com/Dicklesworthstone/automated_plan_reviser_pro/ca114b357fbff5a3c8428c9ac0365ef31bf21f65/install.sh"
